@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+die() { printf 'xtensa-nvim: %s\n' "$*" >&2; exit 1; }
+[[ $# -ge 3 ]] || die "usage: xtensa-nvim SOURCEKIT_BUILD DESCRIPTION_JSON SWIFT_FILE [NVIM_ARGS...]"
+build="$(cd "$1" && pwd)"
+description="$2"
+source_file="$3"
+shift 3
+target="${XTENSA_TARGET:-xtensa-esp32s3-none-elf}"
+inproc="$build/lib/sourcekitdInProc.framework/sourcekitdInProc"
+[[ -f Package.swift && -r "$description" && -f "$source_file" ]] ||
+    die "Run from the Swift package root with an existing build plan and source file."
+[[ -x "$build/bin/swiftc" && -f "$inproc" ]] || die "Missing local Xtensa Swift or SourceKit framework."
+export XTENSA_LSP="$(xcrun --find sourcekit-lsp)"
+xcode_lib="$(dirname "$(dirname "$XTENSA_LSP")")/lib"
+cache=".build/xtensa-nvim"
+mkdir -p "$cache/toolchain/lib"
+ln -sfn "$build/bin" "$cache/toolchain/bin"
+ln -sfn "$inproc" "$cache/toolchain/lib/libsourcekitdInProc.dylib"
+for x in libSwiftSourceKitClientPlugin.dylib libSwiftSourceKitPlugin.dylib; do
+    [[ -f "$xcode_lib/$x" ]] || die "Missing Xcode plugin $x"
+    ln -sfn "$xcode_lib/$x" "$cache/toolchain/lib/$x"
+done
+export SOURCEKIT_TOOLCHAIN_PATH="$PWD/$cache/toolchain"
+export XTENSA_COMPILE_DB="$cache"
+python3 "$here/compile-db.py" "$description" "$target" "$cache/compile_commands.json"
+exec nvim -u "$here/init.lua" "$@" "$source_file"
